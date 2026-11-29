@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#edf2ff">
+  <title>CS Composto</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top wrap">
+    <a class="brand" href="/">
+      <span class="brand-letters" aria-hidden="true"><b>C</b><b>S</b></span>
+      <span>CS Composto</span>
+    </a>
+    <span class="seat" id="seat">Jogo para duas pessoas</span>
+  </header>
+
+  <main class="wrap">
+    <div id="stage" class="stage"></div>
+    <p id="feedback" class="feedback" role="status"></p>
+    <p id="announcement" class="visually-hidden" role="status"></p>
+    <noscript>Ative o JavaScript para jogar CS Composto.</noscript>
+  </main>
+
+  <template id="home">
+    <section class="welcome">
+      <div class="welcome-copy">
+        <h1>Puxe outra<br>palavra.</h1>
+        <p>Associe uma palavra à outra em cinco rodadas. Cada pessoa joga no próprio navegador.</p>
+        <button type="button" data-action="create">Criar sala privada</button>
+      </div>
+      <div class="word-chain" aria-hidden="true">
+        <span>vento</span><i></i><span>brisa</span><i></i><span>mar</span>
+      </div>
+    </section>
+    <div class="rules">
+      <p><strong>Escrevam</strong> Enviem uma palavra em até 30 segundos. Vale acento. C e S no início ficam de fora.</p>
+      <p><strong>Votem</strong> Vocês têm mais 30 segundos para recusar as respostas reveladas.</p>
+      <p><strong>Encadeiem</strong> Cada resposta aceita vale um ponto. Uma delas pode virar a próxima base.</p>
+    </div>
+  </template>
+
+  <template id="invite">
+    <section class="panel lobby">
+      <h1>Convite para jogar</h1>
+      <p>A partida começa assim que você ocupar o segundo assento. Tenha uma palavra na ponta da língua.</p>
+      <button type="button" data-action="join">Entrar na sala</button>
+      <a class="back" href="/">Voltar ao início</a>
+    </section>
+  </template>
+
+  <template id="waiting">
+    <section class="panel lobby">
+      <h1>Sua sala está pronta</h1>
+      <p>Envie o convite para a outra pessoa. A primeira rodada começa quando ela entrar.</p>
+      <label for="invite-link">Link do convite</label>
+      <div class="fields">
+        <input id="invite-link" readonly>
+        <button type="button" data-action="copy">Copiar convite</button>
+      </div>
+    </section>
+  </template>
+
+  <template id="unavailable">
+    <section class="panel lobby">
+      <h1>Não foi possível abrir a sala</h1>
+      <p class="reason"></p>
+      <button type="button" data-action="resume">Tentar novamente</button>
+      <a class="back" href="/">Voltar ao início</a>
+    </section>
+  </template>
+
+  <template id="board">
+    <section class="board">
+      <div class="game-meta">
+        <p class="round-label"></p>
+        <div class="score" aria-label="Placar">
+          <span>Anfitrião <strong data-score="0"></strong></span>
+          <span>Convidado <strong data-score="1"></strong></span>
+        </div>
+      </div>
+      <div class="board-head">
+        <div>
+          <p>Palavra-base</p>
+          <h1 class="base"></h1>
+          <p class="priority"></p>
+        </div>
+        <div class="timer" role="timer" aria-label="Tempo restante">
+          <span class="seconds"></span><span>segundos</span>
+          <progress max="30" value="30" aria-label="Tempo restante em segundos"></progress>
+        </div>
+      </div>
+      <section class="board-body"></section>
+    </section>
+  </template>
+
+  <template id="entry">
+    <h2>Qual palavra vem à mente?</h2>
+    <form id="entry-form">
+      <label for="word">Sua resposta</label>
+      <div class="fields">
+        <input id="word" name="word" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="word-hint">
+        <button type="submit">Enviar palavra</button>
+      </div>
+      <p class="hint" id="word-hint">Uma palavra de letras, com acentos se quiser. Iniciais C e S ficam de fora.</p>
+    </form>
+  </template>
+
+  <template id="submitted">
+    <h2>Palavra guardada</h2>
+    <p>Você enviou <strong class="own-word"></strong>. As respostas aparecem juntas.</p>
+  </template>
+
+  <template id="reveal">
+    <h2>Respostas reveladas</h2>
+    <p>Marque as palavras que você quer recusar, inclusive a sua. Duas recusas rejeitam a palavra.</p>
+    <div class="answers"></div>
+  </template>
+
+  <template id="result">
+    <h2>Resultado da rodada</h2>
+    <div class="answers"></div>
+    <div class="result-actions">
+      <button type="button" data-action="advance">Próxima rodada</button>
+      <p class="awaiting">O anfitrião inicia a próxima rodada.</p>
+    </div>
+  </template>
+
+  <template id="final">
+    <h2 class="winner"></h2>
+    <div class="answers"></div>
+    <a class="back" href="/">Voltar ao início</a>
+  </template>
+
+  <template id="answer">
+    <article class="answer">
+      <p class="author"></p>
+      <h3 class="answer-word"></h3>
+      <label class="vote">
+        <input type="checkbox">
+        <span>Recusar</span>
+      </label>
+      <p class="verdict"></p>
+    </article>
+  </template>
+</body>
+</html>
