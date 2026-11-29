@@ -214,9 +214,13 @@ async function boot() {
   const current = ++session;
   clearTimeout(poll);
   state = null;
+  layout = null;
   token = null;
   busy = false;
   loadingState = false;
+  stage.removeAttribute('aria-busy');
+  announcement.textContent = '';
+  badge.textContent = 'Jogo para duas pessoas';
   room = location.hash.slice(1);
   say();
   if (!room) {
@@ -303,7 +307,7 @@ stage.addEventListener('click', async (event) => {
     const link = stage.querySelector('#invite-link');
     try {
       await navigator.clipboard.writeText(link.value);
-      say('Convite copiado.', 'notice');
+      if (link.isConnected) say('Convite copiado.', 'notice');
     } catch {
       if (!link.isConnected) return;
       link.focus();
