@@ -1,0 +1,17 @@
+.env*
+.vercel/
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+tmp/
+*.log
+*.tmp
+*.local
+*.png
+*.jpg
+*.jpeg
+*.webp
+Thumbs.db
+.DS_Store
