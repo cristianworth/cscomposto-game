@@ -34,6 +34,8 @@ npm test
 
 Em shells POSIX, rode `REDIS_TEST_PORT=16379 npm test`. Se necessário, defina `REDIS_CLI` com o caminho do executável. O teste usa um banco descartável e remove só a chave da própria sala.
 
+O GitHub Actions exige Node.js 24, Redis descartável e zero testes pulados. Veja o [roteiro de verificação local](docs/verificacao.md) para reproduzir os checks e a jornada em dois perfis, e o [doctor do Orca](docs/orca-doctor.md) para conferir a prontidão de uma revisão independente.
+
 ## Armazenamento compartilhado na Vercel
 
 O repositório usa HTML, CSS e JavaScript com funções HTTP Node.js. A região das funções é `iad1`. Para o piloto, use Upstash Redis com região primária N. Virginia (`us-east-1`), sem regiões adicionais de leitura. Os scripts Lua usam a revisão da sala para confirmar a escrita e o relógio do Redis para verificar o prazo na mesma operação atômica. Cada sala expira 24 horas após a criação. As consultas e ações dos jogadores preservam esse TTL.

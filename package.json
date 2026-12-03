@@ -5,6 +5,9 @@
   "engines": { "node": "24.x" },
   "scripts": {
     "dev": "node scripts/dev.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:ci": "node scripts/ci-tests.mjs",
+    "verify": "node scripts/verify-game.mjs",
+    "doctor:orca": "node scripts/orca-doctor.mjs"
   }
 }

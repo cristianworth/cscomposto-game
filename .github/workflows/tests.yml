@@ -1,0 +1,44 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  node-redis:
+    name: Node 24 and Redis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install Redis client
+        run: sudo apt-get update && sudo apt-get install -y redis-tools
+      - name: Run entire suite
+        env:
+          REDIS_TEST_PORT: ${{ job.services.redis.ports['6379'] }}
+        run: npm run test:ci
+      - name: Preserve test output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: node-redis-test-output
+          path: tmp/ci-tests.tap
+          if-no-files-found: error

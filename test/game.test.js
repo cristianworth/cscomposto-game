@@ -90,6 +90,15 @@ test('API validates Unicode and rejects invalid input without spending the seat 
   assert.deepEqual((await game.submit(game.guest, '風')).round.words, ['água', '風']);
 });
 
+test('a room expires at the original TTL even after an authenticated read', async () => {
+  const game = setup();
+  await game.start();
+  game.tick(ROOM_TTL_SECONDS * 1000 - 1);
+  assert.equal((await game.state()).status, 200);
+  game.tick(1);
+  assert.deepEqual(await game.state(game.guest), { status: 404, error: 'room_missing' });
+});
+
 test('entry and reveal keep original deadlines with late polling and no traffic', async () => {
   const game = setup();
   const started = await game.start();
