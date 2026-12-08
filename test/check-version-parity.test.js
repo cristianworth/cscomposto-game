@@ -1,0 +1,233 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import {
+  ParityError,
+  checkVersionParity,
+  hasNoStoreDirective,
+  parseArgs,
+} from '../scripts/check-version-parity.mjs';
+
+const VALID_SHA = '9b0e6ef05d44e92850807339dd9dd3687cc0a250';
+const OTHER_SHA = 'ed74fd4f0b1867aee3285ae5d5bac09de7d8a406';
+const CLI_PATH = fileURLToPath(new URL('../scripts/check-version-parity.mjs', import.meta.url));
+
+async function withServer(handler, fn) {
+  const server = http.createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    return await fn(baseUrl);
+  } finally {
+    server.close();
+    await once(server, 'close');
+  }
+}
+
+test('hasNoStoreDirective matches exact directive case-insensitively', () => {
+  assert.equal(hasNoStoreDirective('no-store'), true);
+  assert.equal(hasNoStoreDirective('NO-STORE'), true);
+  assert.equal(hasNoStoreDirective('private, no-store, max-age=0'), true);
+  assert.equal(hasNoStoreDirective('no-cache, must-revalidate'), false);
+  assert.equal(hasNoStoreDirective('no-store-extra'), false);
+  assert.equal(hasNoStoreDirective(''), false);
+  assert.equal(hasNoStoreDirective(null), false);
+});
+
+test('checkVersionParity succeeds when status is 200, Cache-Control has no-store, and sha matches', async () => {
+  await withServer((req, res) => {
+    assert.equal(req.url, '/api/version');
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'private, NO-STORE',
+    });
+    res.end(JSON.stringify({ sha: VALID_SHA }));
+  }, async (baseUrl) => {
+    const result = await checkVersionParity({
+      url: `${baseUrl}/api/version`,
+      expectSha: VALID_SHA,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.sha, VALID_SHA);
+    assert.equal(result.status, 200);
+  });
+});
+
+test('checkVersionParity fails on SHA mismatch', async () => {
+  await withServer((_req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify({ sha: OTHER_SHA }));
+  }, async (baseUrl) => {
+    await assert.rejects(
+      () => checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: VALID_SHA }),
+      (error) => error instanceof ParityError && error.code === 'sha_mismatch',
+    );
+  });
+});
+
+test('checkVersionParity fails on invalid JSON, non-object payload, or malformed sha', async () => {
+  const cases = [
+    { body: '{not-json', code: 'invalid_json' },
+    { body: 'null', code: 'invalid_payload' },
+    { body: '[]', code: 'invalid_payload' },
+    { body: JSON.stringify({}), code: 'invalid_sha' },
+    { body: JSON.stringify({ sha: 'abc123' }), code: 'invalid_sha' },
+    { body: JSON.stringify({ sha: 'z'.repeat(40) }), code: 'invalid_sha' },
+  ];
+
+  for (const { body, code } of cases) {
+    await withServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      });
+      res.end(body);
+    }, async (baseUrl) => {
+      await assert.rejects(
+        () => checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: VALID_SHA }),
+        (error) => error instanceof ParityError && error.code === code,
+      );
+    });
+  }
+});
+
+test('checkVersionParity fails when HTTP status is not 200', async () => {
+  for (const status of [302, 404, 500, 503]) {
+    await withServer((_req, res) => {
+      res.writeHead(status, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        ...(status === 302 ? { Location: '/other' } : {}),
+      });
+      res.end(JSON.stringify({ sha: VALID_SHA }));
+    }, async (baseUrl) => {
+      await assert.rejects(
+        () => checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: VALID_SHA }),
+        (error) => error instanceof ParityError && error.code === 'unexpected_status',
+      );
+    });
+  }
+});
+
+test('checkVersionParity fails when Cache-Control is missing or lacks no-store', async () => {
+  const headerCases = [
+    undefined,
+    'no-cache',
+    'max-age=0, must-revalidate',
+    'no-store-custom',
+  ];
+
+  for (const cacheControl of headerCases) {
+    await withServer((_req, res) => {
+      const headers = { 'Content-Type': 'application/json' };
+      if (cacheControl !== undefined) headers['Cache-Control'] = cacheControl;
+      res.writeHead(200, headers);
+      res.end(JSON.stringify({ sha: VALID_SHA }));
+    }, async (baseUrl) => {
+      await assert.rejects(
+        () => checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: VALID_SHA }),
+        (error) => error instanceof ParityError && error.code === 'missing_no_store',
+      );
+    });
+  }
+});
+
+test('checkVersionParity fails on timeout and network error', async () => {
+  await withServer((_req, res) => {
+    setTimeout(() => {
+      if (!res.writableEnded) {
+        res.writeHead(200, { 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ sha: VALID_SHA }));
+      }
+    }, 300);
+  }, async (baseUrl) => {
+    await assert.rejects(
+      () => checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: VALID_SHA, timeoutMs: 40 }),
+      (error) => error instanceof ParityError && error.code === 'timeout',
+    );
+  });
+
+  const closedServer = http.createServer();
+  closedServer.listen(0, '127.0.0.1');
+  await once(closedServer, 'listening');
+  const { port } = closedServer.address();
+  closedServer.close();
+  await once(closedServer, 'close');
+
+  await assert.rejects(
+    () => checkVersionParity({ url: `http://127.0.0.1:${port}/api/version`, expectSha: VALID_SHA }),
+    (error) => error instanceof ParityError && error.code === 'network_error',
+  );
+});
+
+test('parseArgs validates flags and rejects invalid arguments', () => {
+  const parsed = parseArgs(['--url', 'http://127.0.0.1:3000/api/version', '--expect-sha', VALID_SHA, '--timeout-ms=1500']);
+  assert.equal(parsed.url, 'http://127.0.0.1:3000/api/version');
+  assert.equal(parsed.expectSha, VALID_SHA);
+  assert.equal(parsed.timeoutMs, 1500);
+
+  for (const badArgs of [
+    [],
+    ['--url', 'ftp://127.0.0.1/api/version'],
+    ['--url', 'http://127.0.0.1/api/version', '--expect-sha', 'short'],
+    ['--url', 'http://127.0.0.1/api/version', '--timeout-ms', '0'],
+    ['--url', 'http://127.0.0.1/api/version', '--unknown'],
+  ]) {
+    assert.throws(() => parseArgs(badArgs), (error) => error instanceof ParityError);
+  }
+});
+
+function runCliProcess(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI_PATH, ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+test('CLI entrypoint smoke test passes and fails with expected exit codes against local HTTP server', async () => {
+  const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
+
+  await withServer((req, res) => {
+    if (req.url === '/ok') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ sha: headSha }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ sha: OTHER_SHA === headSha ? VALID_SHA : OTHER_SHA }));
+  }, async (baseUrl) => {
+    const passExplicit = await runCliProcess(['--url', `${baseUrl}/ok`, '--expect-sha', headSha]);
+    assert.equal(passExplicit.status, 0);
+    assert.match(passExplicit.stdout, /Version parity OK/);
+
+    const passGitFallback = await runCliProcess(['--url', `${baseUrl}/ok`]);
+    assert.equal(passGitFallback.status, 0);
+    assert.match(passGitFallback.stdout, /Version parity OK/);
+
+    const failMismatch = await runCliProcess(['--url', `${baseUrl}/mismatch`, '--expect-sha', headSha]);
+    assert.notEqual(failMismatch.status, 0);
+    assert.match(failMismatch.stderr, /sha_mismatch/);
+
+    const failArgs = await runCliProcess(['--url']);
+    assert.notEqual(failArgs.status, 0);
+    assert.match(failArgs.stderr, /invalid_args/);
+  });
+});

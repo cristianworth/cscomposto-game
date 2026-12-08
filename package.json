@@ -8,6 +8,7 @@
     "test": "node --test",
     "test:ci": "node scripts/ci-tests.mjs",
     "verify": "node scripts/verify-game.mjs",
+    "check:version": "node scripts/check-version-parity.mjs",
     "doctor:orca": "node scripts/orca-doctor.mjs"
   }
 }
