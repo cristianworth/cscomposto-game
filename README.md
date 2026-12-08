@@ -50,4 +50,4 @@ O link concede acesso a um assento livre. Envie-o só à pessoa convidada. A cre
 
 A rota pública `GET /api/version` retorna apenas o campo `sha` do commit, sem cache. Ela usa `VERCEL_GIT_COMMIT_SHA` quando a Vercel disponibiliza as variáveis de sistema. Para uma publicação via CLI sem metadados Git, configure `CSCOMPOSTO_DEPLOY_SHA` com o SHA completo e verificado do código que será publicado.
 
-Compare o valor do endpoint público com `git rev-parse HEAD` no checkout publicado. Depois, teste uma rodada completa com dois contextos de navegador independentes usando a URL da publicação.
+Compare o valor do endpoint público com `git rev-parse HEAD` no checkout publicado (ou automatize a checagem com `npm run check:version -- --url <url-do-endpoint>`, que valida HTTP 200, `Cache-Control: no-store` e paridade exata com `--expect-sha` ou com `git rev-parse HEAD` local, aceitando também `--timeout-ms`). Depois, teste uma rodada completa com dois contextos de navegador independentes usando a URL da publicação.
