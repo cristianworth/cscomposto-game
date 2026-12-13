@@ -25,16 +25,23 @@ async function withServer(handler, fn) {
     return await fn(baseUrl);
   } finally {
     server.close();
+    server.closeAllConnections?.();
     await once(server, 'close');
   }
 }
 
-test('hasNoStoreDirective matches exact directive case-insensitively', () => {
+test('hasNoStoreDirective matches exact directive case-insensitively and respects RFC 9111 quoted-strings', () => {
   assert.equal(hasNoStoreDirective('no-store'), true);
   assert.equal(hasNoStoreDirective('NO-STORE'), true);
   assert.equal(hasNoStoreDirective('private, no-store, max-age=0'), true);
+  assert.equal(hasNoStoreDirective(' , , NO-STORE , '), true);
+  assert.equal(hasNoStoreDirective('custom="foo\\\\", no-store'), true);
   assert.equal(hasNoStoreDirective('no-cache, must-revalidate'), false);
   assert.equal(hasNoStoreDirective('no-store-extra'), false);
+  assert.equal(hasNoStoreDirective('foo=no-store'), false);
+  assert.equal(hasNoStoreDirective('custom="keep, no-store, private"'), false);
+  assert.equal(hasNoStoreDirective('custom="keep, \\"no-store\\""'), false);
+  assert.equal(hasNoStoreDirective('custom="keep, no-store'), false);
   assert.equal(hasNoStoreDirective(''), false);
   assert.equal(hasNoStoreDirective(null), false);
 });
@@ -123,6 +130,10 @@ test('checkVersionParity fails when Cache-Control is missing or lacks no-store',
     'no-cache',
     'max-age=0, must-revalidate',
     'no-store-custom',
+    'foo=no-store',
+    'custom="keep, no-store, private"',
+    'custom="keep, \\"no-store\\""',
+    'custom="keep, no-store',
   ];
 
   for (const cacheControl of headerCases) {
@@ -138,6 +149,17 @@ test('checkVersionParity fails when Cache-Control is missing or lacks no-store',
       );
     });
   }
+
+  await withServer((_req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'custom="foo\\\\", no-store',
+    });
+    res.end(JSON.stringify({ sha: VALID_SHA }));
+  }, async (baseUrl) => {
+    const result = await checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: VALID_SHA });
+    assert.equal(result.ok, true);
+  });
 });
 
 test('checkVersionParity fails on timeout and network error', async () => {
@@ -168,6 +190,52 @@ test('checkVersionParity fails on timeout and network error', async () => {
   );
 });
 
+test('checkVersionParity classifies stalled body read after headers as timeout, not network_error', async () => {
+  await withServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.write('{"sha":"');
+    const timer = setTimeout(() => {
+      if (!res.writableEnded) {
+        res.end(`${VALID_SHA}"}`);
+      }
+    }, 300);
+    res.on('close', () => clearTimeout(timer));
+  }, async (baseUrl) => {
+    await assert.rejects(
+      () => checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: VALID_SHA, timeoutMs: 40 }),
+      (error) => error instanceof ParityError && error.code === 'timeout',
+    );
+
+    const cliResult = await runCliProcess([
+      '--url',
+      `${baseUrl}/api/version`,
+      '--expect-sha',
+      VALID_SHA,
+      '--timeout-ms',
+      '40',
+    ]);
+    assert.equal(cliResult.status, 1);
+    assert.match(cliResult.stderr, /\(timeout\)/);
+    assert.doesNotMatch(cliResult.stderr, /network_error/);
+  });
+});
+
+test('checkVersionParity classifies abrupt socket drop during body read as network_error', async () => {
+  await withServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.write('{"sha":"');
+    const timer = setTimeout(() => {
+      res.socket?.destroy();
+    }, 20);
+    res.on('close', () => clearTimeout(timer));
+  }, async (baseUrl) => {
+    await assert.rejects(
+      () => checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: VALID_SHA, timeoutMs: 1000 }),
+      (error) => error instanceof ParityError && error.code === 'network_error',
+    );
+  });
+});
+
 test('parseArgs validates flags and rejects invalid arguments', () => {
   const parsed = parseArgs(['--url', 'http://127.0.0.1:3000/api/version', '--expect-sha', VALID_SHA, '--timeout-ms=1500']);
   assert.equal(parsed.url, 'http://127.0.0.1:3000/api/version');
@@ -179,6 +247,11 @@ test('parseArgs validates flags and rejects invalid arguments', () => {
     ['--url', 'ftp://127.0.0.1/api/version'],
     ['--url', 'http://127.0.0.1/api/version', '--expect-sha', 'short'],
     ['--url', 'http://127.0.0.1/api/version', '--timeout-ms', '0'],
+    ['--url', 'http://127.0.0.1/api/version', '--timeout-ms', '-5'],
+    ['--url', 'http://127.0.0.1/api/version', '--timeout-ms', '1.5'],
+    ['--url', 'http://127.0.0.1/api/version', '--timeout-ms', '100ms'],
+    ['--url', 'http://127.0.0.1/api/version', '--timeout-ms', '2147483648'],
+    ['--url', 'http://127.0.0.1/api/version', '--timeout-ms', '4294967296'],
     ['--url', 'http://127.0.0.1/api/version', '--unknown'],
   ]) {
     assert.throws(() => parseArgs(badArgs), (error) => error instanceof ParityError);
@@ -230,4 +303,47 @@ test('CLI entrypoint smoke test passes and fails with expected exit codes agains
     assert.notEqual(failArgs.status, 0);
     assert.match(failArgs.stderr, /invalid_args/);
   });
+});
+
+test('CLI validates --timeout-ms range 1..2147483647 without TimeoutOverflowWarning and documents it in --help', async () => {
+  let requestCount = 0;
+  await withServer((_req, res) => {
+    requestCount += 1;
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ sha: VALID_SHA }));
+  }, async (baseUrl) => {
+    for (const badTimeout of ['2147483648', '4294967296']) {
+      const failTimeout = await runCliProcess([
+        '--url',
+        `${baseUrl}/api/version`,
+        '--expect-sha',
+        VALID_SHA,
+        '--timeout-ms',
+        badTimeout,
+      ]);
+      assert.notEqual(failTimeout.status, 0);
+      assert.match(failTimeout.stderr, /invalid_args/);
+      assert.doesNotMatch(failTimeout.stderr, /network_error/);
+      assert.doesNotMatch(failTimeout.stderr, /TimeoutOverflowWarning/);
+    }
+    assert.equal(requestCount, 0);
+
+    const maxValid = await runCliProcess([
+      '--url',
+      `${baseUrl}/api/version`,
+      '--expect-sha',
+      VALID_SHA,
+      '--timeout-ms',
+      '2147483647',
+    ]);
+    assert.equal(maxValid.status, 0);
+    assert.match(maxValid.stdout, /Version parity OK/);
+    assert.doesNotMatch(maxValid.stderr, /TimeoutOverflowWarning/);
+    assert.equal(requestCount, 1);
+  });
+
+  const helpResult = await runCliProcess(['--help']);
+  assert.equal(helpResult.status, 0);
+  assert.match(helpResult.stdout, /1\.\.2147483647/);
+  assert.match(helpResult.stdout, /5000/);
 });

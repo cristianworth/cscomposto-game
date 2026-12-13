@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
 const DEFAULT_TIMEOUT_MS = 5000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export class ParityError extends Error {
   constructor(code, message) {
@@ -18,9 +19,37 @@ export function isValidSha(value) {
 
 export function hasNoStoreDirective(cacheControl) {
   if (typeof cacheControl !== 'string' || !cacheControl.trim()) return false;
-  return cacheControl
-    .split(',')
-    .some((directive) => directive.trim().toLowerCase() === 'no-store');
+
+  let inQuotes = false;
+  let escaped = false;
+  let segmentStart = 0;
+
+  const isNoStoreSegment = (segment) => segment.trim().toLowerCase() === 'no-store';
+
+  for (let i = 0; i < cacheControl.length; i++) {
+    const ch = cacheControl[i];
+    if (inQuotes) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inQuotes = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      if (isNoStoreSegment(cacheControl.slice(segmentStart, i))) {
+        return true;
+      }
+      segmentStart = i + 1;
+    }
+  }
+
+  return !inQuotes && isNoStoreSegment(cacheControl.slice(segmentStart));
 }
 
 export function readGitHeadSha() {
@@ -72,9 +101,13 @@ export function parseArgs(argv) {
       options.expectSha = nextValue();
     } else if (flag === '--timeout-ms') {
       const raw = nextValue();
-      const parsed = Number(raw);
-      if (!Number.isInteger(parsed) || parsed <= 0) {
-        throw new ParityError('invalid_args', `Invalid --timeout-ms value "${raw}": expected a positive integer.`);
+      const trimmed = raw.trim();
+      const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+      if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_TIMEOUT_MS) {
+        throw new ParityError(
+          'invalid_args',
+          `Invalid --timeout-ms value "${raw}": expected an integer between 1 and ${MAX_TIMEOUT_MS}.`,
+        );
       }
       options.timeoutMs = parsed;
     } else {
@@ -127,8 +160,11 @@ export async function checkVersionParity({
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
     throw new ParityError('invalid_args', `Unsupported URL protocol "${parsedUrl.protocol}".`);
   }
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
-    throw new ParityError('invalid_args', `Invalid timeoutMs "${timeoutMs}": expected a positive integer.`);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new ParityError(
+      'invalid_args',
+      `Invalid timeoutMs "${timeoutMs}": expected an integer between 1 and ${MAX_TIMEOUT_MS}.`,
+    );
   }
 
   const expectedSha = expectSha === undefined ? readLocalSha() : expectSha;
@@ -139,38 +175,70 @@ export async function checkVersionParity({
     );
   }
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutReason = new ParityError(
+    'timeout',
+    `Request to ${parsedUrl.href} timed out after ${timeoutMs}ms.`,
+  );
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(timeoutReason);
+  }, timeoutMs);
+
+  const isTimeoutFailure = (error) => (
+    timedOut
+    || (controller.signal.aborted && controller.signal.reason === timeoutReason)
+    || error === timeoutReason
+    || error?.cause === timeoutReason
+    || error?.name === 'TimeoutError'
+    || error?.name === 'AbortError'
+    || error?.cause?.name === 'TimeoutError'
+    || error?.cause?.name === 'AbortError'
+  );
+
+  let cacheControl;
+  let rawBody;
   let response;
   try {
-    response = await fetchImpl(parsedUrl.href, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (error) {
-    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-      throw new ParityError('timeout', `Request to ${parsedUrl.href} timed out after ${timeoutMs}ms.`);
+    try {
+      response = await fetchImpl(parsedUrl.href, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: { accept: 'application/json' },
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (isTimeoutFailure(error)) {
+        throw timeoutReason;
+      }
+      throw new ParityError('network_error', `Network error requesting ${parsedUrl.href}: ${error?.message ?? error}`);
     }
-    throw new ParityError('network_error', `Network error requesting ${parsedUrl.href}: ${error?.message ?? error}`);
-  }
 
-  if (response.status !== 200) {
-    throw new ParityError('unexpected_status', `Expected HTTP 200 from ${parsedUrl.href}, received ${response.status}.`);
-  }
+    if (response.status !== 200) {
+      void response.body?.cancel?.().catch(() => {});
+      throw new ParityError('unexpected_status', `Expected HTTP 200 from ${parsedUrl.href}, received ${response.status}.`);
+    }
 
-  const cacheControl = response.headers.get('cache-control');
-  if (!hasNoStoreDirective(cacheControl)) {
-    throw new ParityError(
-      'missing_no_store',
-      `Expected Cache-Control header with "no-store" directive, received ${cacheControl ? `"${cacheControl}"` : '<missing>'}.`,
-    );
-  }
+    cacheControl = response.headers.get('cache-control');
+    if (!hasNoStoreDirective(cacheControl)) {
+      void response.body?.cancel?.().catch(() => {});
+      throw new ParityError(
+        'missing_no_store',
+        `Expected Cache-Control header with "no-store" directive, received ${cacheControl ? `"${cacheControl}"` : '<missing>'}.`,
+      );
+    }
 
-  let rawBody;
-  try {
-    rawBody = await response.text();
-  } catch (error) {
-    throw new ParityError('network_error', `Failed to read response body from ${parsedUrl.href}: ${error?.message ?? error}`);
+    try {
+      rawBody = await response.text();
+    } catch (error) {
+      if (isTimeoutFailure(error)) {
+        throw timeoutReason;
+      }
+      throw new ParityError('network_error', `Failed to read response body from ${parsedUrl.href}: ${error?.message ?? error}`);
+    }
+  } finally {
+    clearTimeout(timer);
   }
 
   let payload;
@@ -209,7 +277,15 @@ export async function checkVersionParity({
 
 function printUsage() {
   console.log(
-    'Usage: node scripts/check-version-parity.mjs --url <endpoint-url> [--expect-sha <40-hex-sha>] [--timeout-ms <ms>]',
+    [
+      'Usage: node scripts/check-version-parity.mjs --url <endpoint-url> [--expect-sha <40-hex-sha>] [--timeout-ms <ms>]',
+      '',
+      'Options:',
+      '  --url <endpoint-url>         Target /api/version endpoint URL (http: or https:)',
+      '  --expect-sha <40-hex-sha>    Expected 40-char commit SHA (defaults to local git rev-parse HEAD)',
+      `  --timeout-ms <ms>            Request timeout in milliseconds (integer 1..${MAX_TIMEOUT_MS}, default: ${DEFAULT_TIMEOUT_MS})`,
+      '  -h, --help                   Show this help message',
+    ].join('\n'),
   );
 }
 
