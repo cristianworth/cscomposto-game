@@ -249,11 +249,12 @@ async function boot() {
   }
 }
 
-async function run(action, fields = {}) {
+async function run(action, fields = {}, trigger) {
   if (busy) return;
   const current = session;
   mutation++;
   busy = true;
+  if (trigger) trigger.disabled = true;
   clearTimeout(poll);
   say();
   stage.setAttribute('aria-busy', 'true');
@@ -289,6 +290,7 @@ async function run(action, fields = {}) {
     if (state?.phase === 'reveal') render(state);
     nextPoll = ['entry_closed', 'voting_closed', 'stale_round', 'already_submitted'].includes(error.message) ? 0 : undefined;
   } finally {
+    if (trigger?.isConnected) trigger.disabled = false;
     if (current === session) {
       busy = false;
       stage.removeAttribute('aria-busy');
@@ -315,13 +317,13 @@ stage.addEventListener('click', async (event) => {
       say('Link selecionado. Copie para enviar o convite.', 'notice');
     }
   } else {
-    void run(action, { round: state?.round?.number });
+    void run(action, { round: state?.round?.number }, button);
   }
 });
 
 stage.addEventListener('submit', (event) => {
   event.preventDefault();
-  void run('submit', { word: event.target.elements.word.value, round: state.round.number });
+  void run('submit', { word: event.target.elements.word.value, round: state.round.number }, event.submitter || event.target.querySelector('[type=submit]'));
 });
 
 stage.addEventListener('change', (event) => {
