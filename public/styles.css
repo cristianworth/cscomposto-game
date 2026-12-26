@@ -89,6 +89,7 @@
   .welcome p { margin: 1.3rem 0 1.55rem; max-width: 30ch; color: var(--blue); }
   .welcome button { background: var(--mint); color: var(--ink); }
   .welcome button:hover:not(:disabled) { background: #d1f9e4; }
+  .welcome :focus-visible, .board-head :focus-visible { outline-color: var(--mint); }
 
   .word-chain { display: grid; justify-items: center; grid-template-columns: 1fr .5fr 1fr; align-items: center; }
   .word-chain span {
@@ -117,7 +118,7 @@
   .lobby h1 { font-size: clamp(2.4rem, 6vw, 4.8rem); line-height: 1; letter-spacing: -.042em; }
   .lobby p { margin: .95rem 0 1.4rem; color: var(--muted); max-width: 47ch; }
   label { display: inline-block; font-weight: bold; margin-bottom: .4rem; }
-  .back { display: inline-block; margin: 1rem 0 0 .75rem; }
+  .back { display: inline-flex; align-items: center; min-height: 44px; padding-inline: .25rem; margin: 1rem 0 0 .75rem; }
   .fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .65rem; max-width: 45rem; }
   .feedback { min-height: 2rem; margin: .9rem .2rem 1.4rem; color: #853b19; }
   .feedback[data-tone=notice] { color: var(--muted); }
