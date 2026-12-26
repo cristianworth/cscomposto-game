@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const ROUND_MS = 30_000;
+export const MAX_WORD_LENGTH = 48;
 export const ROUNDS = 5;
 export const ROOM_TTL_SECONDS = 24 * 60 * 60;
 export const WAITING_TTL_SECONDS = 30 * 60;
@@ -21,7 +22,8 @@ export class GameError extends Error {
 export function normalizeWord(value) {
   if (typeof value !== 'string') throw new GameError(422, 'invalid_word');
   const word = value.normalize('NFC');
-  if (!/^\p{L}/u.test(word) || /[^\p{L}\p{M}]/u.test(word)) {
+  if ([...word].length > MAX_WORD_LENGTH || /\p{M}{3,}/u.test(word)
+      || !/^\p{L}/u.test(word) || /[^\p{L}\p{M}]/u.test(word)) {
     throw new GameError(422, 'invalid_word');
   }
   if (/^[cs]/i.test(word)) throw new GameError(422, 'blocked_initial');
