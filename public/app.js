@@ -15,15 +15,15 @@ const messages = {
   invalid_vote: 'Você só pode recusar uma palavra enviada.',
   cannot_advance: 'A próxima rodada ainda não está disponível.',
   room_missing: 'O convite expirou ou a sala não existe.',
-  room_full: 'Os dois assentos desta sala já estão ocupados.',
-  seat_required: 'Use o navegador em que você ocupou o assento.',
+  room_full: 'Os dois assentos estão ocupados. Cada assento fica vinculado ao navegador e perfil usados para entrar; a sala expira após 24 horas.',
+  seat_required: 'Este perfil não tem acesso ao assento. Ele fica vinculado ao navegador e perfil usados para entrar; a sala expira em 30 minutos se ninguém entrar, ou em 24 horas após a entrada. Volte ao início.',
   invalid_request: 'Confira se o link do convite está completo.',
   request_too_large: 'O envio é muito longo. Escreva uma palavra mais curta.',
   storage_unconfigured: 'O armazenamento da sala ainda precisa ser configurado.',
   storage_unavailable: 'A sala está indisponível. Tente novamente em instantes.',
   room_busy: 'A sala recebeu ações ao mesmo tempo. Tente novamente.',
   local_storage: 'Permita o armazenamento neste navegador para manter seu assento ao recarregar.',
-  network: 'A conexão caiu. Tentaremos atualizar a sala quando voltar.',
+  network: 'A conexão caiu. Tente novamente quando ela voltar.',
 };
 
 const pendingKey = 'cscomposto:creating';
@@ -76,6 +76,7 @@ function show(id, reason) {
   layout = id;
   stage.replaceChildren(clone(id));
   if (reason) stage.querySelector('.reason').textContent = messages[reason] || messages.storage_unavailable;
+  if (id === 'unavailable') stage.querySelector('[data-action=resume]').hidden = ['room_missing', 'seat_required', 'invalid_request'].includes(reason);
   badge.textContent = !state ? 'Jogo para duas pessoas' : 'Você é ' + (state.seat === 0 ? 'o anfitrião' : 'o convidado');
 }
 
@@ -201,7 +202,7 @@ async function refresh() {
       return;
     }
     delay = 5000;
-    if (!feedback.textContent) say(messages[error.message] || messages.network, 'connection');
+    say(error.message === 'network' ? 'A conexão caiu. Tentaremos retomar a sala automaticamente.' : (messages[error.message] || messages.storage_unavailable), 'connection');
   } finally {
     if (current === session) {
       loadingState = false;
@@ -244,8 +245,7 @@ async function boot() {
     schedule();
   } catch (error) {
     if (current !== session) return;
-    if (error.message === 'seat_required') show('invite');
-    else show('unavailable', error.message);
+    show('unavailable', error.message);
   }
 }
 
@@ -286,7 +286,11 @@ async function run(action, fields = {}, trigger) {
     }
   } catch (error) {
     if (current !== session) return;
-    say(messages[error.message] || messages.storage_unavailable);
+    if (action === 'join' && ['room_full', 'seat_required'].includes(error.message)) {
+      storage((local) => local.removeItem(roomKey(room)));
+      token = null;
+    }
+    say(error.message === 'network' && state ? 'A conexão caiu. Tentaremos retomar a sala automaticamente.' : (messages[error.message] || messages.storage_unavailable), error.message === 'network' && state ? 'connection' : 'error');
     if (state?.phase === 'reveal') render(state);
     nextPoll = ['entry_closed', 'voting_closed', 'stale_round', 'already_submitted'].includes(error.message) ? 0 : undefined;
   } finally {
