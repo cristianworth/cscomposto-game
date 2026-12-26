@@ -4,7 +4,41 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ROUND_MS, ROOM_TTL_SECONDS, WAITING_TTL_SECONDS, handleGame } from '../server/game.js';
-import { createUpstashStore } from '../server/redis.js';
+import { createRedisStore, createUpstashStore } from '../server/redis.js';
+
+test('Redis store passes read and write arguments and parses results', async () => {
+  const calls = [];
+  const results = [['2', '100', '50', '{"phase":"entry"}'], ['3', '200', '60']];
+  const store = createRedisStore(async (args) => {
+    calls.push(args);
+    return results.shift();
+  });
+  const state = { phase: 'entry' };
+  assert.deepEqual(await store.read('ABC'), { revision: 2, deadline: 100, now: 50, state });
+  assert.deepEqual(await store.write('ABC', 2, state, { deadline: 100, window: 200, before: 300, ttl: ROOM_TTL_SECONDS }),
+    { revision: 3, deadline: 200, now: 60 });
+  assert.equal(typeof calls[0][1], 'string');
+  assert.match(calls[0][1], /HMGET/);
+  assert.deepEqual([calls[0][0], ...calls[0].slice(2)], ['EVAL', 1, 'cscomposto:v1:room:ABC']);
+  assert.equal(typeof calls[1][1], 'string');
+  assert.match(calls[1][1], /HSET/);
+  assert.deepEqual([calls[1][0], ...calls[1].slice(2)],
+    ['EVAL', 1, 'cscomposto:v1:room:ABC', 2, JSON.stringify(state), 100, 200, 300, ROOM_TTL_SECONDS]);
+});
+
+test('Redis store returns null for empty read and write results', async () => {
+  const store = createRedisStore(async () => []);
+  assert.equal(await store.read('ABC'), null);
+  assert.equal(await store.write('ABC', 0, {}), null);
+});
+
+test('Upstash store rejects HTTP errors and non-array results', async () => {
+  const env = { UPSTASH_REDIS_REST_URL: 'https://example.invalid', UPSTASH_REDIS_REST_TOKEN: 'test' };
+  const httpError = createUpstashStore(env, async () => new Response(null, { status: 500 }));
+  await assert.rejects(httpError.read('ABC'), /Redis request failed/);
+  const invalidResult = createUpstashStore(env, async () => Response.json({ result: {} }));
+  await assert.rejects(invalidResult.read('ABC'), /Unexpected Redis response/);
+});
 
 const redisPort = process.env.REDIS_TEST_PORT;
 
