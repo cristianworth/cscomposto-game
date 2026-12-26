@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { ROUND_MS, ROOM_TTL_SECONDS, handleGame } from '../server/game.js';
+import { ROUND_MS, ROOM_TTL_SECONDS, WAITING_TTL_SECONDS, handleGame } from '../server/game.js';
 import { createUpstashStore } from '../server/redis.js';
 
 const redisPort = process.env.REDIS_TEST_PORT;
@@ -34,10 +34,12 @@ test('real Redis serializes separate API instances, keeps TTL and enforces the s
     handleGame(store, { room, token: credential, action, round: 1, ...fields });
 
   try {
-    const originalTTL = await command(['PTTL', key]);
-    assert.ok(originalTTL > (ROOM_TTL_SECONDS - 10) * 1000 && originalTTL <= ROOM_TTL_SECONDS * 1000);
+    const waitingTTL = await command(['PTTL', key]);
+    assert.ok(waitingTTL > (WAITING_TTL_SECONDS - 10) * 1000 && waitingTTL <= WAITING_TTL_SECONDS * 1000);
     const joined = await call(guestStore, guest, 'join');
     assert.equal(joined.deadline - joined.serverNow, ROUND_MS);
+    const originalTTL = await command(['PTTL', key]);
+    assert.ok(originalTTL > (ROOM_TTL_SECONDS - 10) * 1000 && originalTTL <= ROOM_TTL_SECONDS * 1000);
 
     const [one, two] = await Promise.all([
       call(hostStore, host, 'submit', { word: 'água' }),

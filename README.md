@@ -38,7 +38,9 @@ O GitHub Actions exige Node.js 24, Redis descartável e zero testes pulados. Vej
 
 ## Armazenamento compartilhado na Vercel
 
-O repositório usa HTML, CSS e JavaScript com funções HTTP Node.js. A região das funções é `iad1`. Para o piloto, use Upstash Redis com região primária N. Virginia (`us-east-1`), sem regiões adicionais de leitura. Os scripts Lua usam a revisão da sala para confirmar a escrita e o relógio do Redis para verificar o prazo na mesma operação atômica. Cada sala expira 24 horas após a criação. As consultas e ações dos jogadores preservam esse TTL.
+O repositório usa HTML, CSS e JavaScript com funções HTTP Node.js. A região das funções é `iad1`. Para o piloto, use Upstash Redis com região primária N. Virginia (`us-east-1`), sem regiões adicionais de leitura. Os scripts Lua usam a revisão da sala para confirmar a escrita e o relógio do Redis para verificar o prazo na mesma operação atômica. Uma sala aguardando convidado expira após 30 minutos; quando o convidado entra, o prazo passa a ser de 24 horas. As consultas e ações dos jogadores preservam esse TTL.
+
+Configure no Vercel Firewall uma regra de rate limit por IP para `POST /api/game`, por exemplo, 60 requisições por minuto. Esse limite acomoda dois jogadores na mesma rede e reduz o abuso antes de alcançar a função e o Redis.
 
 O prazo de revelação começa no segundo envio válido ou no fim do prazo de entrada. Se ambos os prazos vencerem enquanto os jogadores estiverem offline, a próxima consulta já recebe o resultado.
 

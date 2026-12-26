@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 export const ROUND_MS = 30_000;
 export const ROUNDS = 5;
 export const ROOM_TTL_SECONDS = 24 * 60 * 60;
+export const WAITING_TTL_SECONDS = 30 * 60;
 export const ROOM_ID = /^[a-f0-9]{36}$/;
 const TOKEN = /^[a-f0-9]{64}$/;
 const SEEDS = ['vento', 'janela', 'ponte', 'floresta', 'bússola'];
@@ -140,7 +141,7 @@ export async function handleGame(store, request) {
     if (!snapshot) {
       if (!creating) throw new GameError(404, 'room_missing');
       const state = { seats: [identity, null], phase: 'waiting', round: null, scores: [0, 0] };
-      const written = await store.write(room, 0, state);
+      const written = await store.write(room, 0, state, { ttl: WAITING_TTL_SECONDS });
       if (written) return view(room, 0, state, written);
     } else {
       const { state, revision, now } = snapshot;
@@ -151,7 +152,7 @@ export async function handleGame(store, request) {
         state.seats[seat] = identity;
         state.phase = 'entry';
         state.round = newRound(1, SEEDS[0]);
-        const joined = await store.write(room, revision, state, { window: ROUND_MS });
+        const joined = await store.write(room, revision, state, { window: ROUND_MS, ttl: ROOM_TTL_SECONDS });
         if (joined) return view(room, seat, state, joined);
       } else {
         if (seat === -1) throw new GameError(403, 'seat_required');

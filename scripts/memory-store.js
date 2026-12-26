@@ -1,5 +1,3 @@
-import { ROOM_TTL_SECONDS } from '../server/game.js';
-
 export function createMemoryStore(clock = Date.now) {
   const rooms = new Map();
 
@@ -16,7 +14,7 @@ export function createMemoryStore(clock = Date.now) {
       const snapshot = find(room, now);
       return snapshot && { ...structuredClone(snapshot), now };
     },
-    async write(room, revision, state, { deadline = 0, window = 0, before = 0 } = {}) {
+    async write(room, revision, state, { deadline = 0, window = 0, before = 0, ttl = 0 } = {}) {
       const now = clock();
       const existing = find(room, now);
       if ((existing?.revision ?? 0) !== revision || (before && now >= before)) return null;
@@ -24,7 +22,7 @@ export function createMemoryStore(clock = Date.now) {
       rooms.set(room, {
         ...written,
         state: structuredClone(state),
-        expiresAt: existing?.expiresAt ?? now + ROOM_TTL_SECONDS * 1000,
+        expiresAt: ttl > 0 ? now + ttl * 1000 : existing?.expiresAt ?? Infinity,
       });
       return written;
     },

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { gameEndpoint, versionEndpoint } from '../server/http.js';
-import { ROUND_MS, ROOM_TTL_SECONDS } from '../server/game.js';
+import { ROUND_MS, ROOM_TTL_SECONDS, WAITING_TTL_SECONDS } from '../server/game.js';
 import { createUpstashStore } from '../server/redis.js';
 import { createMemoryStore } from '../scripts/memory-store.js';
 
@@ -90,10 +90,23 @@ test('API validates Unicode and rejects invalid input without spending the seat 
   assert.deepEqual((await game.submit(game.guest, '風')).round.words, ['água', '風']);
 });
 
-test('a room expires at the original TTL even after an authenticated read', async () => {
+test('a waiting room expires at its TTL even after an authenticated read', async () => {
   const game = setup();
-  await game.start();
-  game.tick(ROOM_TTL_SECONDS * 1000 - 1);
+  await game.create();
+  game.tick(WAITING_TTL_SECONDS * 1000 - 1);
+  assert.equal((await game.state()).status, 200);
+  game.tick(1);
+  assert.deepEqual(await game.call('join', game.guest), { status: 404, error: 'room_missing' });
+});
+
+test('joining promotes the TTL and reads and play do not renew it', async () => {
+  const game = setup();
+  await game.create();
+  game.tick(WAITING_TTL_SECONDS * 1000 - 1);
+  assert.equal((await game.call('join', game.guest)).status, 200);
+  game.tick(1);
+  assert.equal((await game.submit(game.host, 'brisa')).status, 200);
+  game.tick(ROOM_TTL_SECONDS * 1000 - 2);
   assert.equal((await game.state()).status, 200);
   game.tick(1);
   assert.deepEqual(await game.state(game.guest), { status: 404, error: 'room_missing' });
