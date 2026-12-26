@@ -1,5 +1,3 @@
-import { ROOM_TTL_SECONDS } from './game.js';
-
 const CLOCK = "local t = redis.call('TIME'); local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)";
 const READ = CLOCK + `
 local room = redis.call('HMGET', KEYS[1], 'revision', 'deadline', 'state')
@@ -15,7 +13,8 @@ local deadline = tonumber(ARGV[3])
 local duration = tonumber(ARGV[4])
 if duration > 0 then deadline = now + duration end
 redis.call('HSET', KEYS[1], 'revision', revision + 1, 'deadline', deadline, 'state', ARGV[2])
-if revision == 0 then redis.call('EXPIRE', KEYS[1], ARGV[6]) end
+local ttl = tonumber(ARGV[6])
+if ttl > 0 then redis.call('EXPIRE', KEYS[1], ttl) end
 return {revision + 1, deadline, now}
 `;
 
@@ -27,9 +26,9 @@ export function createRedisStore(command) {
       const [revision, deadline, now, state] = await command(['EVAL', READ, 1, key(room)]);
       return revision ? { revision: Number(revision), deadline: Number(deadline), now: Number(now), state: JSON.parse(state) } : null;
     },
-    async write(room, revision, state, { deadline = 0, window = 0, before = 0 } = {}) {
+    async write(room, revision, state, { deadline = 0, window = 0, before = 0, ttl = 0 } = {}) {
       const [next, expires, now] = await command([
-        'EVAL', WRITE, 1, key(room), revision, JSON.stringify(state), deadline, window, before, ROOM_TTL_SECONDS,
+        'EVAL', WRITE, 1, key(room), revision, JSON.stringify(state), deadline, window, before, ttl,
       ]);
       return next ? { revision: Number(next), deadline: Number(expires), now: Number(now) } : null;
     },
