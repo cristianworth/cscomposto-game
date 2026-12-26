@@ -78,6 +78,7 @@ test('boot network failure offers manual retry and lobby explains seat and expir
   for (const id of ['invite', 'waiting']) {
     const section = html.match(new RegExp(`<template id="${id}">([\\s\\S]*?)</template>`))[1];
     assert.match(section, /navegador e perfil/);
+    assert.match(section, /30 minutos/);
     assert.match(section, /24 horas/);
     assert.match(section, /Voltar ao início/);
   }
