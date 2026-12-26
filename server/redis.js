@@ -39,7 +39,15 @@ export function createUpstashStore(env = process.env, send = fetch) {
   const credentials = [
     [env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN],
     [env.KV_REST_API_URL, env.KV_REST_API_TOKEN],
-  ].find(([url, token]) => url && token);
+  ].find(([url, token]) => {
+    if (typeof url !== 'string' || /\s/.test(url) || typeof token !== 'string' || !/^\S+$/.test(token)) return false;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+    } catch {
+      return false;
+    }
+  });
   if (!credentials) return null;
   const [url, token] = credentials;
 
