@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { gameEndpoint, versionEndpoint } from '../server/http.js';
-import { ROUND_MS, ROOM_TTL_SECONDS, WAITING_TTL_SECONDS } from '../server/game.js';
+import { MAX_WORD_LENGTH, ROUND_MS, ROOM_TTL_SECONDS, WAITING_TTL_SECONDS } from '../server/game.js';
 import { createUpstashStore } from '../server/redis.js';
 import { createMemoryStore } from '../scripts/memory-store.js';
 
@@ -83,11 +83,22 @@ test('API validates Unicode and rejects invalid input without spending the seat 
   for (const word of ['', 123, null, ' duas', 'duas ', 'duas palavras', 'guarda-chuva', 'um2', '🌀', 'brisa\n', '\u0301a']) {
     assert.deepEqual(await game.submit(game.host, word), { status: 422, error: 'invalid_word' });
   }
+  for (const word of ['a'.repeat(MAX_WORD_LENGTH + 1), 'a' + '\u0301'.repeat(5)]) {
+    assert.deepEqual(await game.submit(game.host, word), { status: 422, error: 'invalid_word' });
+  }
   const valid = await game.submit(game.host, 'a\u0301gua');
   assert.equal(valid.round.ownWord, 'água');
   assert.equal((await game.submit(game.host, 'água')).status, 200);
   assert.equal((await game.submit(game.host, 'brisa')).error, 'already_submitted');
   assert.deepEqual((await game.submit(game.guest, '風')).round.words, ['água', '風']);
+});
+
+test('API accepts a word at the maximum length after rejecting oversized input', async () => {
+  const game = setup();
+  await game.start();
+  assert.deepEqual(await game.submit(game.host, 'a'.repeat(49)), { status: 422, error: 'invalid_word' });
+  const word = 'a'.repeat(48);
+  assert.equal((await game.submit(game.host, word)).round.ownWord, word);
 });
 
 test('a waiting room expires at its TTL even after an authenticated read', async () => {
