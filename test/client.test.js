@@ -45,6 +45,10 @@ test('terminal recovery errors hide retry and direct the player away', async () 
     await c.run('boot()');
     assert.equal(c.resume.hidden, true);
     assert.ok(c.reason.textContent);
+    if (error === 'seat_required') {
+      assert.match(c.reason.textContent, /30 minutos/);
+      assert.match(c.reason.textContent, /24 horas/);
+    }
   }
 });
 

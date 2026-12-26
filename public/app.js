@@ -16,7 +16,7 @@ const messages = {
   cannot_advance: 'A próxima rodada ainda não está disponível.',
   room_missing: 'O convite expirou ou a sala não existe.',
   room_full: 'Os dois assentos estão ocupados. Cada assento fica vinculado ao navegador e perfil usados para entrar; a sala expira após 24 horas.',
-  seat_required: 'Este perfil não tem acesso ao assento. Ele fica vinculado ao navegador e perfil usados para entrar; a sala expira após 24 horas. Volte ao início.',
+  seat_required: 'Este perfil não tem acesso ao assento. Ele fica vinculado ao navegador e perfil usados para entrar; a sala expira em 30 minutos se ninguém entrar, ou em 24 horas após a entrada. Volte ao início.',
   invalid_request: 'Confira se o link do convite está completo.',
   request_too_large: 'O envio é muito longo. Escreva uma palavra mais curta.',
   storage_unconfigured: 'O armazenamento da sala ainda precisa ser configurado.',
