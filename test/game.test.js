@@ -304,6 +304,27 @@ test('deployment fails explicitly without storage and exposes only a configured 
   assert.deepEqual(await versionEndpoint(request, { CSCOMPOSTO_DEPLOY_SHA: sha }).json(), { sha });
 });
 
+test('Upstash adapter rejects invalid credentials and falls back to a valid pair', () => {
+  const invalidPairs = [
+    ['http://example.invalid', 'token'],
+    ['not a url', 'token'],
+    ['https://example.invalid/path with space', 'token'],
+    ['https://user:password@example.invalid', 'token'],
+    ['https://example.invalid', 'invalid token'],
+    ['https://example.invalid', 'invalid\ntoken'],
+    ['https://example.invalid', 123],
+  ];
+  for (const [url, token] of invalidPairs) {
+    assert.equal(createUpstashStore({ UPSTASH_REDIS_REST_URL: url, UPSTASH_REDIS_REST_TOKEN: token }), null);
+    assert.ok(createUpstashStore({
+      UPSTASH_REDIS_REST_URL: url,
+      UPSTASH_REDIS_REST_TOKEN: token,
+      KV_REST_API_URL: 'https://example.invalid',
+      KV_REST_API_TOKEN: 'valid-token',
+    }));
+  }
+});
+
 test('Upstash adapter sends JSON commands to the configured server and never echoes provider errors', async () => {
   const store = createUpstashStore({
     UPSTASH_REDIS_REST_URL: 'https://partial.invalid',
