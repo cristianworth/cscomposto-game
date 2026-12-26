@@ -65,6 +65,49 @@ test('checkVersionParity succeeds when status is 200, Cache-Control has no-store
   });
 });
 
+test('checkVersionParity compares SHAs case-insensitively for uppercase and mixed-case hex', async () => {
+  const upperSha = VALID_SHA.toUpperCase();
+  const mixedSha = VALID_SHA
+    .split('')
+    .map((ch, index) => (index % 2 === 0 ? ch.toUpperCase() : ch.toLowerCase()))
+    .join('');
+
+  for (const [responseSha, expectedSha] of [
+    [upperSha, VALID_SHA],
+    [VALID_SHA, upperSha],
+    [mixedSha, upperSha],
+    [upperSha, mixedSha],
+  ]) {
+    await withServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      });
+      res.end(JSON.stringify({ sha: responseSha }));
+    }, async (baseUrl) => {
+      const result = await checkVersionParity({
+        url: `${baseUrl}/api/version`,
+        expectSha: expectedSha,
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.sha, responseSha);
+    });
+  }
+
+  await withServer((_req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify({ sha: OTHER_SHA.toUpperCase() }));
+  }, async (baseUrl) => {
+    await assert.rejects(
+      () => checkVersionParity({ url: `${baseUrl}/api/version`, expectSha: mixedSha }),
+      (error) => error instanceof ParityError && error.code === 'sha_mismatch',
+    );
+  });
+});
+
 test('checkVersionParity fails on SHA mismatch', async () => {
   await withServer((_req, res) => {
     res.writeHead(200, {
