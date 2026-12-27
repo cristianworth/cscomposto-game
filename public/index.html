@@ -135,7 +135,33 @@
   <template id="final">
     <h2 class="winner"></h2>
     <div class="answers"></div>
+    <section class="history" aria-labelledby="history-title">
+      <h3 id="history-title">Corrente de palavras</h3>
+      <ol class="history-list"></ol>
+    </section>
     <a class="back" href="/">Voltar ao início</a>
+  </template>
+
+  <template id="history-round">
+    <li class="history-round">
+      <p class="history-heading">
+        <span class="history-number"></span>
+        <span class="history-base"></span>
+      </p>
+      <ul class="history-words">
+        <li class="history-word">
+          <span class="history-author"></span>
+          <strong class="history-text"></strong>
+          <span class="history-points"></span>
+        </li>
+        <li class="history-word">
+          <span class="history-author"></span>
+          <strong class="history-text"></strong>
+          <span class="history-points"></span>
+        </li>
+      </ul>
+      <p class="history-total"></p>
+    </li>
   </template>
 
   <template id="answer">

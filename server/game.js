@@ -48,11 +48,15 @@ function currentPhase(state, deadline, now) {
     deadline += ROUND_MS;
   }
   if (state.phase === 'reveal' && now >= deadline) {
-    const { words, votes } = state.round;
+    const { number, base, words, votes } = state.round;
     const points = words.map((word, index) => Number(word !== null && !(votes[0][index] && votes[1][index])));
     state.round.points = points;
     state.scores = state.scores.map((score, index) => score + points[index]);
-    state.phase = state.round.number === ROUNDS ? 'final' : 'result';
+    const history = Array.isArray(state.history) ? state.history : (state.history = []);
+    if (!history.some((entry) => entry.number === number)) {
+      history.push({ number, base, words: [...words], points: [...points] });
+    }
+    state.phase = number === ROUNDS ? 'final' : 'result';
     deadline = 0;
   }
   return deadline;
@@ -68,6 +72,7 @@ function view(room, seat, state, { deadline, now }) {
     deadline: deadline || null,
     totalRounds: ROUNDS,
     scores,
+    ...(phase === 'final' ? { history: Array.isArray(state.history) ? state.history : [] } : {}),
     round: round && {
       number: round.number,
       base: round.base,
@@ -142,7 +147,7 @@ export async function handleGame(store, request) {
   for (let attempt = 0; attempt < 8; attempt++) {
     if (!snapshot) {
       if (!creating) throw new GameError(404, 'room_missing');
-      const state = { seats: [identity, null], phase: 'waiting', round: null, scores: [0, 0] };
+      const state = { seats: [identity, null], phase: 'waiting', round: null, scores: [0, 0], history: [] };
       const written = await store.write(room, 0, state, { ttl: WAITING_TTL_SECONDS });
       if (written) return view(room, 0, state, written);
     } else {

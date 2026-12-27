@@ -107,6 +107,27 @@ function renderAnswers(container, view) {
   }
 }
 
+function renderHistory(container, history) {
+  for (const entry of history) {
+    const round = clone('history-round');
+    round.querySelector('.history-number').textContent = 'Rodada ' + entry.number;
+    round.querySelector('.history-base').textContent = entry.base ?? '';
+    const rows = round.querySelectorAll('.history-word');
+    let total = 0;
+    for (let index = 0; index < rows.length; index++) {
+      const word = entry.words?.[index] ?? null;
+      const points = entry.points?.[index] ?? 0;
+      total += points;
+      rows[index].dataset.point = points;
+      rows[index].querySelector('.history-author').textContent = roles[index];
+      rows[index].querySelector('.history-text').textContent = word || 'Sem resposta';
+      rows[index].querySelector('.history-points').textContent = points ? '+1 ponto' : '0 pontos';
+    }
+    round.querySelector('.history-total').textContent = 'Total da rodada: ' + total + (total === 1 ? ' ponto' : ' pontos');
+    container.append(round);
+  }
+}
+
 function updateTimer() {
   const timer = stage.querySelector('.timer');
   if (!timer || !state?.deadline) return;
@@ -150,6 +171,10 @@ function render(view) {
       const [host, guest] = view.scores;
       body.querySelector('.winner').textContent = host === guest ? 'A partida terminou empatada'
         : roles[host > guest ? 0 : 1] + ' venceu a partida';
+      const history = view.history ?? [];
+      const section = body.querySelector('.history');
+      section.hidden = history.length === 0;
+      renderHistory(section.querySelector('.history-list'), history);
     }
     const heading = body.querySelector('h2');
     announcement.textContent = 'Rodada ' + round.number + '. ' + heading.textContent;
