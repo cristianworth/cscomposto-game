@@ -250,6 +250,74 @@ test('refusals, alternating priority, hosted advances, and five-round tied final
   assert.equal((await game.advance(5)).error, 'cannot_advance');
 });
 
+test('final response exposes five ordered history rounds and omits history earlier', async () => {
+  const game = setup();
+  const waiting = await game.create();
+  assert.equal('history' in waiting, false);
+  const entry = await game.call('join', game.guest);
+  assert.equal('history' in entry, false);
+
+  const plays = [
+    ['brisa', 'rajada'],
+    ['folha', 'nuvem'],
+    ['barco', 'areia'],
+    ['farol', 'onda'],
+    ['pedra', 'rio'],
+  ];
+  for (let index = 0; index < plays.length; index++) {
+    const round = index + 1;
+    const [hostWord, guestWord] = plays[index];
+    if (round > 1) {
+      const next = await game.advance(index);
+      assert.equal(next.phase, 'entry');
+      assert.equal('history' in next, false);
+    }
+    assert.equal((await game.submit(game.host, hostWord, round)).phase, 'entry');
+    const reveal = await game.submit(game.guest, guestWord, round);
+    assert.equal(reveal.phase, 'reveal');
+    assert.equal('history' in reveal, false);
+    game.tick(ROUND_MS);
+    const result = await game.state();
+    if (round < 5) {
+      assert.equal(result.phase, 'result');
+      assert.equal('history' in result, false);
+    } else {
+      assert.equal(result.phase, 'final');
+      assert.deepEqual(result.history, [
+        { number: 1, base: 'vento', words: ['brisa', 'rajada'], points: [1, 1] },
+        { number: 2, base: 'brisa', words: ['folha', 'nuvem'], points: [1, 1] },
+        { number: 3, base: 'nuvem', words: ['barco', 'areia'], points: [1, 1] },
+        { number: 4, base: 'barco', words: ['farol', 'onda'], points: [1, 1] },
+        { number: 5, base: 'onda', words: ['pedra', 'rio'], points: [1, 1] },
+      ]);
+      const repeated = await game.state(game.guest);
+      assert.deepEqual(repeated.history, result.history);
+    }
+  }
+});
+
+test('final response falls back to empty history for legacy rooms without stored history', async () => {
+  const game = setup((store) => ({
+    ...store,
+    async read(room) {
+      const snapshot = await store.read(room);
+      if (snapshot?.state?.phase === 'final') delete snapshot.state.history;
+      return snapshot;
+    },
+  }));
+  await game.start();
+  for (let round = 1; round <= 5; round++) {
+    if (round > 1) await game.advance(round - 1);
+    await game.submit(game.host, 'brisa', round);
+    await game.submit(game.guest, 'rajada', round);
+    game.tick(ROUND_MS);
+    await game.state();
+  }
+  const legacy = await game.state();
+  assert.equal(legacy.phase, 'final');
+  assert.deepEqual(legacy.history, []);
+});
+
 test('tries both concurrent submissions and same-round advances exactly once', async () => {
   const game = setup();
   await game.start();
