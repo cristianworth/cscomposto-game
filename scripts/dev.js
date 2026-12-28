@@ -20,6 +20,7 @@ const headers = Object.fromEntries(config.headers[0].headers.map(({ key, value }
 const files = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/state.js', ['state.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
 ]);

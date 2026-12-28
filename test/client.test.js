@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
+import * as stateModule from '../public/state.js';
 
-const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+const importPattern = /^import\s+(\{[^}]+\})\s+from\s+['"]\.\/state\.js['"];?\s*$/m;
+const rawSource = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+if (!importPattern.test(rawSource)) throw new Error('public/app.js must import ./state.js');
+const source = rawSource.replace(importPattern, (_, bindings) => `const ${bindings.replace(/\s+as\s+/g, ': ')} = globalThis.__state;`);
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const room = 'a'.repeat(36);
 
@@ -20,6 +24,7 @@ function client(responses = [], saved = {}) {
     localStorage: { getItem: (key) => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) },
     crypto: webcrypto, Uint8Array, AbortSignal, performance, setTimeout: () => 1, clearTimeout() {}, setInterval() {},
     fetch: async () => { const response = responses.shift(); if (response instanceof Error) throw response; return { ok: !response.error, json: async () => response }; },
+    __state: stateModule,
   });
   vm.runInContext(source, context);
   vm.runInContext('render = () => {}', context);

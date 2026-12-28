@@ -1,30 +1,23 @@
+import {
+  ROLES as roles,
+  resolveBootTarget,
+  isNewerView,
+  formatWinner,
+  formatVerdict,
+  formatPoints,
+  formatRoundTotal,
+  messageFor,
+  errorText,
+  hidesResume,
+  isTerminalRecovery,
+  shouldPollImmediately,
+  clearsJoinCredential,
+} from './state.js';
+
 const stage = document.querySelector('#stage');
 const badge = document.querySelector('#seat');
 const feedback = document.querySelector('#feedback');
 const announcement = document.querySelector('#announcement');
-const roles = ['Anfitrião', 'Convidado'];
-const phases = ['waiting', 'entry', 'reveal', 'result', 'final'];
-const messages = {
-  invalid_word: 'Use uma única palavra de letras, sem espaços, números ou hífens.',
-  blocked_initial: 'Escolha uma palavra que comece com outra letra. C e S ficam de fora.',
-  already_submitted: 'Sua resposta já foi guardada.',
-  entry_closed: 'O tempo para enviar terminou.',
-  voting_closed: 'O tempo para votar terminou.',
-  host_only: 'O anfitrião inicia a próxima rodada.',
-  stale_round: 'A rodada mudou. Acompanhe a tela atual.',
-  invalid_vote: 'Você só pode recusar uma palavra enviada.',
-  cannot_advance: 'A próxima rodada ainda não está disponível.',
-  room_missing: 'O convite expirou ou a sala não existe.',
-  room_full: 'Os dois assentos estão ocupados. Cada assento fica vinculado ao navegador e perfil usados para entrar; a sala expira após 24 horas.',
-  seat_required: 'Este perfil não tem acesso ao assento. Ele fica vinculado ao navegador e perfil usados para entrar; a sala expira em 30 minutos se ninguém entrar, ou em 24 horas após a entrada. Volte ao início.',
-  invalid_request: 'Confira se o link do convite está completo.',
-  request_too_large: 'O envio é muito longo. Escreva uma palavra mais curta.',
-  storage_unconfigured: 'O armazenamento da sala ainda precisa ser configurado.',
-  storage_unavailable: 'A sala está indisponível. Tente novamente em instantes.',
-  room_busy: 'A sala recebeu ações ao mesmo tempo. Tente novamente.',
-  local_storage: 'Permita o armazenamento neste navegador para manter seu assento ao recarregar.',
-  network: 'A conexão caiu. Tente novamente quando ela voltar.',
-};
 
 const pendingKey = 'cscomposto:creating';
 const roomKey = (id) => 'cscomposto:seat:' + id;
@@ -75,8 +68,8 @@ async function request(action, options, credential = token) {
 function show(id, reason) {
   layout = id;
   stage.replaceChildren(clone(id));
-  if (reason) stage.querySelector('.reason').textContent = messages[reason] || messages.storage_unavailable;
-  if (id === 'unavailable') stage.querySelector('[data-action=resume]').hidden = ['room_missing', 'seat_required', 'invalid_request'].includes(reason);
+  if (reason) stage.querySelector('.reason').textContent = messageFor(reason);
+  if (id === 'unavailable') stage.querySelector('[data-action=resume]').hidden = hidesResume(reason);
   badge.textContent = !state ? 'Jogo para duas pessoas' : 'Você é ' + (state.seat === 0 ? 'o anfitrião' : 'o convidado');
 }
 
@@ -94,12 +87,7 @@ function renderAnswers(container, view) {
     const verdict = answer.querySelector('.verdict');
     if (points) {
       answer.querySelector('.answer').dataset.point = points[index];
-      if (words[index] === null) verdict.textContent = '0 pontos';
-      else {
-        const count = refusals[index];
-        const votes = count === 1 ? '1 recusa' : count + ' recusas';
-        verdict.textContent = (points[index] ? 'Aceita · +1 ponto' : 'Rejeitada · 0 pontos') + ' (' + votes + ')';
-      }
+      verdict.textContent = formatVerdict(words[index], points[index], refusals[index]);
     } else {
       verdict.hidden = true;
     }
@@ -121,9 +109,9 @@ function renderHistory(container, history) {
       rows[index].dataset.point = points;
       rows[index].querySelector('.history-author').textContent = roles[index];
       rows[index].querySelector('.history-text').textContent = word || 'Sem resposta';
-      rows[index].querySelector('.history-points').textContent = points ? '+1 ponto' : '0 pontos';
+      rows[index].querySelector('.history-points').textContent = formatPoints(points);
     }
-    round.querySelector('.history-total').textContent = 'Total da rodada: ' + total + (total === 1 ? ' ponto' : ' pontos');
+    round.querySelector('.history-total').textContent = formatRoundTotal(total);
     container.append(round);
   }
 }
@@ -168,9 +156,7 @@ function render(view) {
       body.querySelector('.awaiting').hidden = view.seat === 0;
     }
     if (panel === 'final') {
-      const [host, guest] = view.scores;
-      body.querySelector('.winner').textContent = host === guest ? 'A partida terminou empatada'
-        : roles[host > guest ? 0 : 1] + ' venceu a partida';
+      body.querySelector('.winner').textContent = formatWinner(view.scores);
       const history = view.history ?? [];
       const section = body.querySelector('.history');
       section.hidden = history.length === 0;
@@ -192,12 +178,7 @@ function render(view) {
 }
 
 function accept(view) {
-  const round = view.round?.number ?? 0;
-  const previousRound = state?.round?.number ?? 0;
-  if (round < previousRound || (round === previousRound && state && (
-    phases.indexOf(view.phase) < phases.indexOf(state.phase)
-    || (view.phase === 'entry' && state.phase === 'entry' && state.round.ownWord && !view.round.ownWord)
-  ))) return;
+  if (!isNewerView(state, view)) return;
   state = view;
   clockOrigin = { server: view.serverNow, local: performance.now() };
   render(view);
@@ -221,13 +202,13 @@ async function refresh() {
     accept(view);
   } catch (error) {
     if (current !== session || version !== mutation) return;
-    if (['room_missing', 'seat_required'].includes(error.message)) {
+    if (isTerminalRecovery(error.message)) {
       state = null;
       show('unavailable', error.message);
       return;
     }
     delay = 5000;
-    say(error.message === 'network' ? 'A conexão caiu. Tentaremos retomar a sala automaticamente.' : (messages[error.message] || messages.storage_unavailable), 'connection');
+    say(errorText(error.message, { retrying: true }), 'connection');
   } finally {
     if (current === session) {
       loadingState = false;
@@ -247,19 +228,21 @@ async function boot() {
   stage.removeAttribute('aria-busy');
   announcement.textContent = '';
   badge.textContent = 'Jogo para duas pessoas';
-  room = location.hash.slice(1);
+  const gate = resolveBootTarget(location.hash);
+  room = gate.room;
   say();
-  if (!room) {
+  if (gate.view === 'home') {
     show('home');
     return;
   }
-  if (!/^[a-f0-9]{36}$/.test(room) || room.length !== 36) {
-    show('unavailable', 'invalid_request');
+  if (gate.view === 'unavailable') {
+    show('unavailable', gate.reason);
     return;
   }
   try {
     token = storage((local) => local.getItem(roomKey(room)));
-    if (!token) {
+    const target = resolveBootTarget(location.hash, token);
+    if (target.view === 'invite') {
       show('invite');
       return;
     }
@@ -311,13 +294,13 @@ async function run(action, fields = {}, trigger) {
     }
   } catch (error) {
     if (current !== session) return;
-    if (action === 'join' && ['room_full', 'seat_required'].includes(error.message)) {
+    if (action === 'join' && clearsJoinCredential(error.message)) {
       storage((local) => local.removeItem(roomKey(room)));
       token = null;
     }
-    say(error.message === 'network' && state ? 'A conexão caiu. Tentaremos retomar a sala automaticamente.' : (messages[error.message] || messages.storage_unavailable), error.message === 'network' && state ? 'connection' : 'error');
+    say(errorText(error.message, { retrying: Boolean(state) }), error.message === 'network' && state ? 'connection' : 'error');
     if (state?.phase === 'reveal') render(state);
-    nextPoll = ['entry_closed', 'voting_closed', 'stale_round', 'already_submitted'].includes(error.message) ? 0 : undefined;
+    nextPoll = shouldPollImmediately(error.message) ? 0 : undefined;
   } finally {
     if (trigger?.isConnected) trigger.disabled = false;
     if (current === session) {
