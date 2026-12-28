@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import {
+
+await import('../public/app.js');
+const {
   ROLES,
   PHASES,
   MESSAGES,
@@ -21,7 +23,7 @@ import {
   isTerminalRecovery,
   shouldPollImmediately,
   clearsJoinCredential,
-} from '../public/state.js';
+} = globalThis.__csCompuestoState;
 
 const room = 'a'.repeat(36);
 const appPath = fileURLToPath(new URL('../public/app.js', import.meta.url));
@@ -157,18 +159,13 @@ test('error mapping and storage fallback cover known, local storage and unknown 
   assert.equal(clearsJoinCredential('room_missing'), false);
 });
 
-test('public/app.js parses as a module and imports ./state.js compatible with script-src self', async () => {
+test('public/app.js parses without DOM, stays classic-script compatible and exposes pure state rules', async () => {
   const source = readFileSync(appPath, 'utf8');
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.match(html, /<script type="module" src="\/app\.js"><\/script>/);
-  assert.match(source, /^import\s+\{[\s\S]+?\}\s+from\s+'\.\/state\.js';/m);
-  const importBlock = source.match(/^import\s+\{([\s\S]+?)\}\s+from\s+'\.\/state\.js';/m);
-  assert.ok(importBlock, 'app.js should import ./state.js');
-  const stateModule = await import('../public/state.js');
-  for (const entry of importBlock[1].split(',').map((name) => name.trim()).filter(Boolean)) {
-    const imported = entry.split(/\s+as\s+/)[0].trim();
-    assert.ok(imported in stateModule, `${imported} must be exported by public/state.js`);
-  }
+  assert.doesNotMatch(source, /^import\s/m, 'app.js must not depend on extra module requests');
+  assert.doesNotMatch(source, /^export\s/m, 'app.js must keep working under the classic-script vm harness');
+  assert.equal(typeof globalThis.__csCompuestoState?.isNewerView, 'function');
 
   const check = spawnSync(process.execPath, ['--check', appPath], { encoding: 'utf8' });
   assert.equal(check.status, 0, check.stderr || check.stdout);

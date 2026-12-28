@@ -1,7 +1,122 @@
-import {
-  ROLES as roles,
+const roles = ['Anfitrião', 'Convidado'];
+const phases = ['waiting', 'entry', 'reveal', 'result', 'final'];
+const messages = {
+  invalid_word: 'Use uma única palavra de letras, sem espaços, números ou hífens.',
+  blocked_initial: 'Escolha uma palavra que comece com outra letra. C e S ficam de fora.',
+  already_submitted: 'Sua resposta já foi guardada.',
+  entry_closed: 'O tempo para enviar terminou.',
+  voting_closed: 'O tempo para votar terminou.',
+  host_only: 'O anfitrião inicia a próxima rodada.',
+  stale_round: 'A rodada mudou. Acompanhe a tela atual.',
+  invalid_vote: 'Você só pode recusar uma palavra enviada.',
+  cannot_advance: 'A próxima rodada ainda não está disponível.',
+  room_missing: 'O convite expirou ou a sala não existe.',
+  room_full: 'Os dois assentos estão ocupados. Cada assento fica vinculado ao navegador e perfil usados para entrar; a sala expira após 24 horas.',
+  seat_required: 'Este perfil não tem acesso ao assento. Ele fica vinculado ao navegador e perfil usados para entrar; a sala expira em 30 minutos se ninguém entrar, ou em 24 horas após a entrada. Volte ao início.',
+  invalid_request: 'Confira se o link do convite está completo.',
+  request_too_large: 'O envio é muito longo. Escreva uma palavra mais curta.',
+  storage_unconfigured: 'O armazenamento da sala ainda precisa ser configurado.',
+  storage_unavailable: 'A sala está indisponível. Tente novamente em instantes.',
+  room_busy: 'A sala recebeu ações ao mesmo tempo. Tente novamente.',
+  local_storage: 'Permita o armazenamento neste navegador para manter seu assento ao recarregar.',
+  network: 'A conexão caiu. Tente novamente quando ela voltar.',
+};
+
+const ROOM_PATTERN = /^[a-f0-9]{36}$/;
+const RETRY_MESSAGE = 'A conexão caiu. Tentaremos retomar a sala automaticamente.';
+const HIDDEN_RESUME_REASONS = ['room_missing', 'seat_required', 'invalid_request'];
+const TERMINAL_RECOVERY_ERRORS = ['room_missing', 'seat_required'];
+const IMMEDIATE_POLL_ERRORS = ['entry_closed', 'voting_closed', 'stale_round', 'already_submitted'];
+const JOIN_CREDENTIAL_ERRORS = ['room_full', 'seat_required'];
+
+// Pure state rules live in this file so no extra module request is needed
+// under the script-src 'self' CSP and the existing classic-script test harness.
+function isValidRoom(id) {
+  return typeof id === 'string' && ROOM_PATTERN.test(id);
+}
+
+function resolveBootTarget(hash, token) {
+  const room = typeof hash === 'string' ? hash.slice(1) : '';
+  if (!room) return { view: 'home', room };
+  if (!isValidRoom(room)) return { view: 'unavailable', reason: 'invalid_request', room };
+  if (!token) return { view: 'invite', room };
+  return { view: 'recover', room };
+}
+
+function roundNumber(view) {
+  return view?.round?.number ?? 0;
+}
+
+function phaseRank(phase) {
+  return phases.indexOf(phase);
+}
+
+function isNewerView(current, next) {
+  const nextRound = roundNumber(next);
+  const currentRound = roundNumber(current);
+  if (nextRound < currentRound) return false;
+  if (!current || nextRound > currentRound) return true;
+  if (phaseRank(next.phase) < phaseRank(current.phase)) return false;
+  if (next.phase === 'entry' && current.phase === 'entry' && current.round?.ownWord && !next.round?.ownWord) return false;
+  return true;
+}
+
+function isStaleView(current, next) {
+  return !isNewerView(current, next);
+}
+
+function formatWinner(scores) {
+  const [host, guest] = scores;
+  return host === guest ? 'A partida terminou empatada' : roles[host > guest ? 0 : 1] + ' venceu a partida';
+}
+
+function formatVerdict(word, points, refusals = 0) {
+  if (word === null) return '0 pontos';
+  const votes = refusals === 1 ? '1 recusa' : refusals + ' recusas';
+  return (points ? 'Aceita · +1 ponto' : 'Rejeitada · 0 pontos') + ' (' + votes + ')';
+}
+
+function formatPoints(points) {
+  return points ? '+1 ponto' : '0 pontos';
+}
+
+function formatRoundTotal(total) {
+  return 'Total da rodada: ' + total + (total === 1 ? ' ponto' : ' pontos');
+}
+
+function messageFor(code) {
+  return typeof code === 'string' && Object.hasOwn(messages, code) ? messages[code] : messages.storage_unavailable;
+}
+
+function errorText(code, { retrying = false } = {}) {
+  if (code === 'network' && retrying) return RETRY_MESSAGE;
+  return messageFor(code);
+}
+
+function hidesResume(reason) {
+  return HIDDEN_RESUME_REASONS.includes(reason);
+}
+
+function isTerminalRecovery(code) {
+  return TERMINAL_RECOVERY_ERRORS.includes(code);
+}
+
+function shouldPollImmediately(code) {
+  return IMMEDIATE_POLL_ERRORS.includes(code);
+}
+
+function clearsJoinCredential(code) {
+  return JOIN_CREDENTIAL_ERRORS.includes(code);
+}
+
+const clientState = {
+  ROLES: roles,
+  PHASES: phases,
+  MESSAGES: messages,
+  isValidRoom,
   resolveBootTarget,
   isNewerView,
+  isStaleView,
   formatWinner,
   formatVerdict,
   formatPoints,
@@ -12,12 +127,14 @@ import {
   isTerminalRecovery,
   shouldPollImmediately,
   clearsJoinCredential,
-} from './state.js';
+};
+if (typeof globalThis !== 'undefined') globalThis.__csCompuestoState = clientState;
 
-const stage = document.querySelector('#stage');
-const badge = document.querySelector('#seat');
-const feedback = document.querySelector('#feedback');
-const announcement = document.querySelector('#announcement');
+const hasDocument = typeof document !== 'undefined';
+const stage = hasDocument ? document.querySelector('#stage') : null;
+const badge = hasDocument ? document.querySelector('#seat') : null;
+const feedback = hasDocument ? document.querySelector('#feedback') : null;
+const announcement = hasDocument ? document.querySelector('#announcement') : null;
 
 const pendingKey = 'cscomposto:creating';
 const roomKey = (id) => 'cscomposto:seat:' + id;
@@ -311,47 +428,49 @@ async function run(action, fields = {}, trigger) {
   }
 }
 
-stage.addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-action]');
-  if (!button) return;
-  const { action } = button.dataset;
-  if (action === 'resume') {
-    void boot();
-  } else if (action === 'copy') {
-    const link = stage.querySelector('#invite-link');
-    try {
-      await navigator.clipboard.writeText(link.value);
-      if (link.isConnected) say('Convite copiado.', 'notice');
-    } catch {
-      if (!link.isConnected) return;
-      link.focus();
-      link.select();
-      say('Link selecionado. Copie para enviar o convite.', 'notice');
+if (hasDocument) {
+  stage.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    const { action } = button.dataset;
+    if (action === 'resume') {
+      void boot();
+    } else if (action === 'copy') {
+      const link = stage.querySelector('#invite-link');
+      try {
+        await navigator.clipboard.writeText(link.value);
+        if (link.isConnected) say('Convite copiado.', 'notice');
+      } catch {
+        if (!link.isConnected) return;
+        link.focus();
+        link.select();
+        say('Link selecionado. Copie para enviar o convite.', 'notice');
+      }
+    } else {
+      void run(action, { round: state?.round?.number }, button);
     }
-  } else {
-    void run(action, { round: state?.round?.number }, button);
-  }
-});
+  });
 
-stage.addEventListener('submit', (event) => {
-  event.preventDefault();
-  void run('submit', { word: event.target.elements.word.value, round: state.round.number }, event.submitter || event.target.querySelector('[type=submit]'));
-});
+  stage.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void run('submit', { word: event.target.elements.word.value, round: state.round.number }, event.submitter || event.target.querySelector('[type=submit]'));
+  });
 
-stage.addEventListener('change', (event) => {
-  if (!('target' in event.target.dataset) || state?.phase !== 'reveal') return;
-  const target = Number(event.target.dataset.target);
-  if (busy) {
-    event.target.checked = state.round.ownVotes[target];
-    return;
-  }
-  void run('vote', { target, refused: event.target.checked, round: state.round.number });
-});
+  stage.addEventListener('change', (event) => {
+    if (!('target' in event.target.dataset) || state?.phase !== 'reveal') return;
+    const target = Number(event.target.dataset.target);
+    if (busy) {
+      event.target.checked = state.round.ownVotes[target];
+      return;
+    }
+    void run('vote', { target, refused: event.target.checked, round: state.round.number });
+  });
 
-document.addEventListener('visibilitychange', () => {
-  clearTimeout(poll);
-  if (!document.hidden) void refresh();
-});
-window.addEventListener('hashchange', boot);
-setInterval(() => { if (!document.hidden) updateTimer(); }, 250);
-void boot();
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(poll);
+    if (!document.hidden) void refresh();
+  });
+  window.addEventListener('hashchange', boot);
+  setInterval(() => { if (!document.hidden) updateTimer(); }, 250);
+  void boot();
+}
