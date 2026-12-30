@@ -1,7 +1,3 @@
-const stage = document.querySelector('#stage');
-const badge = document.querySelector('#seat');
-const feedback = document.querySelector('#feedback');
-const announcement = document.querySelector('#announcement');
 const roles = ['Anfitrião', 'Convidado'];
 const phases = ['waiting', 'entry', 'reveal', 'result', 'final'];
 const messages = {
@@ -25,6 +21,120 @@ const messages = {
   local_storage: 'Permita o armazenamento neste navegador para manter seu assento ao recarregar.',
   network: 'A conexão caiu. Tente novamente quando ela voltar.',
 };
+
+const ROOM_PATTERN = /^[a-f0-9]{36}$/;
+const RETRY_MESSAGE = 'A conexão caiu. Tentaremos retomar a sala automaticamente.';
+const HIDDEN_RESUME_REASONS = ['room_missing', 'seat_required', 'invalid_request'];
+const TERMINAL_RECOVERY_ERRORS = ['room_missing', 'seat_required'];
+const IMMEDIATE_POLL_ERRORS = ['entry_closed', 'voting_closed', 'stale_round', 'already_submitted'];
+const JOIN_CREDENTIAL_ERRORS = ['room_full', 'seat_required'];
+
+// Pure state rules live in this file so no extra module request is needed
+// under the script-src 'self' CSP and the existing classic-script test harness.
+function isValidRoom(id) {
+  return typeof id === 'string' && ROOM_PATTERN.test(id);
+}
+
+function resolveBootTarget(hash, token) {
+  const room = typeof hash === 'string' ? hash.slice(1) : '';
+  if (!room) return { view: 'home', room };
+  if (!isValidRoom(room)) return { view: 'unavailable', reason: 'invalid_request', room };
+  if (!token) return { view: 'invite', room };
+  return { view: 'recover', room };
+}
+
+function roundNumber(view) {
+  return view?.round?.number ?? 0;
+}
+
+function phaseRank(phase) {
+  return phases.indexOf(phase);
+}
+
+function isNewerView(current, next) {
+  const nextRound = roundNumber(next);
+  const currentRound = roundNumber(current);
+  if (nextRound < currentRound) return false;
+  if (!current || nextRound > currentRound) return true;
+  if (phaseRank(next.phase) < phaseRank(current.phase)) return false;
+  if (next.phase === 'entry' && current.phase === 'entry' && current.round?.ownWord && !next.round?.ownWord) return false;
+  return true;
+}
+
+function isStaleView(current, next) {
+  return !isNewerView(current, next);
+}
+
+function formatWinner(scores) {
+  const [host, guest] = scores;
+  return host === guest ? 'A partida terminou empatada' : roles[host > guest ? 0 : 1] + ' venceu a partida';
+}
+
+function formatVerdict(word, points, refusals = 0) {
+  if (word === null) return '0 pontos';
+  const votes = refusals === 1 ? '1 recusa' : refusals + ' recusas';
+  return (points ? 'Aceita · +1 ponto' : 'Rejeitada · 0 pontos') + ' (' + votes + ')';
+}
+
+function formatPoints(points) {
+  return points ? '+1 ponto' : '0 pontos';
+}
+
+function formatRoundTotal(total) {
+  return 'Total da rodada: ' + total + (total === 1 ? ' ponto' : ' pontos');
+}
+
+function messageFor(code) {
+  return typeof code === 'string' && Object.hasOwn(messages, code) ? messages[code] : messages.storage_unavailable;
+}
+
+function errorText(code, { retrying = false } = {}) {
+  if (code === 'network' && retrying) return RETRY_MESSAGE;
+  return messageFor(code);
+}
+
+function hidesResume(reason) {
+  return HIDDEN_RESUME_REASONS.includes(reason);
+}
+
+function isTerminalRecovery(code) {
+  return TERMINAL_RECOVERY_ERRORS.includes(code);
+}
+
+function shouldPollImmediately(code) {
+  return IMMEDIATE_POLL_ERRORS.includes(code);
+}
+
+function clearsJoinCredential(code) {
+  return JOIN_CREDENTIAL_ERRORS.includes(code);
+}
+
+const clientState = {
+  ROLES: roles,
+  PHASES: phases,
+  MESSAGES: messages,
+  isValidRoom,
+  resolveBootTarget,
+  isNewerView,
+  isStaleView,
+  formatWinner,
+  formatVerdict,
+  formatPoints,
+  formatRoundTotal,
+  messageFor,
+  errorText,
+  hidesResume,
+  isTerminalRecovery,
+  shouldPollImmediately,
+  clearsJoinCredential,
+};
+if (typeof globalThis !== 'undefined') globalThis.__csCompuestoState = clientState;
+
+const hasDocument = typeof document !== 'undefined';
+const stage = hasDocument ? document.querySelector('#stage') : null;
+const badge = hasDocument ? document.querySelector('#seat') : null;
+const feedback = hasDocument ? document.querySelector('#feedback') : null;
+const announcement = hasDocument ? document.querySelector('#announcement') : null;
 
 const pendingKey = 'cscomposto:creating';
 const roomKey = (id) => 'cscomposto:seat:' + id;
@@ -75,8 +185,8 @@ async function request(action, options, credential = token) {
 function show(id, reason) {
   layout = id;
   stage.replaceChildren(clone(id));
-  if (reason) stage.querySelector('.reason').textContent = messages[reason] || messages.storage_unavailable;
-  if (id === 'unavailable') stage.querySelector('[data-action=resume]').hidden = ['room_missing', 'seat_required', 'invalid_request'].includes(reason);
+  if (reason) stage.querySelector('.reason').textContent = messageFor(reason);
+  if (id === 'unavailable') stage.querySelector('[data-action=resume]').hidden = hidesResume(reason);
   badge.textContent = !state ? 'Jogo para duas pessoas' : 'Você é ' + (state.seat === 0 ? 'o anfitrião' : 'o convidado');
 }
 
@@ -94,12 +204,7 @@ function renderAnswers(container, view) {
     const verdict = answer.querySelector('.verdict');
     if (points) {
       answer.querySelector('.answer').dataset.point = points[index];
-      if (words[index] === null) verdict.textContent = '0 pontos';
-      else {
-        const count = refusals[index];
-        const votes = count === 1 ? '1 recusa' : count + ' recusas';
-        verdict.textContent = (points[index] ? 'Aceita · +1 ponto' : 'Rejeitada · 0 pontos') + ' (' + votes + ')';
-      }
+      verdict.textContent = formatVerdict(words[index], points[index], refusals[index]);
     } else {
       verdict.hidden = true;
     }
@@ -121,9 +226,9 @@ function renderHistory(container, history) {
       rows[index].dataset.point = points;
       rows[index].querySelector('.history-author').textContent = roles[index];
       rows[index].querySelector('.history-text').textContent = word || 'Sem resposta';
-      rows[index].querySelector('.history-points').textContent = points ? '+1 ponto' : '0 pontos';
+      rows[index].querySelector('.history-points').textContent = formatPoints(points);
     }
-    round.querySelector('.history-total').textContent = 'Total da rodada: ' + total + (total === 1 ? ' ponto' : ' pontos');
+    round.querySelector('.history-total').textContent = formatRoundTotal(total);
     container.append(round);
   }
 }
@@ -168,9 +273,7 @@ function render(view) {
       body.querySelector('.awaiting').hidden = view.seat === 0;
     }
     if (panel === 'final') {
-      const [host, guest] = view.scores;
-      body.querySelector('.winner').textContent = host === guest ? 'A partida terminou empatada'
-        : roles[host > guest ? 0 : 1] + ' venceu a partida';
+      body.querySelector('.winner').textContent = formatWinner(view.scores);
       const history = view.history ?? [];
       const section = body.querySelector('.history');
       section.hidden = history.length === 0;
@@ -192,12 +295,7 @@ function render(view) {
 }
 
 function accept(view) {
-  const round = view.round?.number ?? 0;
-  const previousRound = state?.round?.number ?? 0;
-  if (round < previousRound || (round === previousRound && state && (
-    phases.indexOf(view.phase) < phases.indexOf(state.phase)
-    || (view.phase === 'entry' && state.phase === 'entry' && state.round.ownWord && !view.round.ownWord)
-  ))) return;
+  if (!isNewerView(state, view)) return;
   state = view;
   clockOrigin = { server: view.serverNow, local: performance.now() };
   render(view);
@@ -221,13 +319,13 @@ async function refresh() {
     accept(view);
   } catch (error) {
     if (current !== session || version !== mutation) return;
-    if (['room_missing', 'seat_required'].includes(error.message)) {
+    if (isTerminalRecovery(error.message)) {
       state = null;
       show('unavailable', error.message);
       return;
     }
     delay = 5000;
-    say(error.message === 'network' ? 'A conexão caiu. Tentaremos retomar a sala automaticamente.' : (messages[error.message] || messages.storage_unavailable), 'connection');
+    say(errorText(error.message, { retrying: true }), 'connection');
   } finally {
     if (current === session) {
       loadingState = false;
@@ -247,19 +345,21 @@ async function boot() {
   stage.removeAttribute('aria-busy');
   announcement.textContent = '';
   badge.textContent = 'Jogo para duas pessoas';
-  room = location.hash.slice(1);
+  const gate = resolveBootTarget(location.hash);
+  room = gate.room;
   say();
-  if (!room) {
+  if (gate.view === 'home') {
     show('home');
     return;
   }
-  if (!/^[a-f0-9]{36}$/.test(room) || room.length !== 36) {
-    show('unavailable', 'invalid_request');
+  if (gate.view === 'unavailable') {
+    show('unavailable', gate.reason);
     return;
   }
   try {
     token = storage((local) => local.getItem(roomKey(room)));
-    if (!token) {
+    const target = resolveBootTarget(location.hash, token);
+    if (target.view === 'invite') {
       show('invite');
       return;
     }
@@ -311,13 +411,13 @@ async function run(action, fields = {}, trigger) {
     }
   } catch (error) {
     if (current !== session) return;
-    if (action === 'join' && ['room_full', 'seat_required'].includes(error.message)) {
+    if (action === 'join' && clearsJoinCredential(error.message)) {
       storage((local) => local.removeItem(roomKey(room)));
       token = null;
     }
-    say(error.message === 'network' && state ? 'A conexão caiu. Tentaremos retomar a sala automaticamente.' : (messages[error.message] || messages.storage_unavailable), error.message === 'network' && state ? 'connection' : 'error');
+    say(errorText(error.message, { retrying: Boolean(state) }), error.message === 'network' && state ? 'connection' : 'error');
     if (state?.phase === 'reveal') render(state);
-    nextPoll = ['entry_closed', 'voting_closed', 'stale_round', 'already_submitted'].includes(error.message) ? 0 : undefined;
+    nextPoll = shouldPollImmediately(error.message) ? 0 : undefined;
   } finally {
     if (trigger?.isConnected) trigger.disabled = false;
     if (current === session) {
@@ -328,47 +428,49 @@ async function run(action, fields = {}, trigger) {
   }
 }
 
-stage.addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-action]');
-  if (!button) return;
-  const { action } = button.dataset;
-  if (action === 'resume') {
-    void boot();
-  } else if (action === 'copy') {
-    const link = stage.querySelector('#invite-link');
-    try {
-      await navigator.clipboard.writeText(link.value);
-      if (link.isConnected) say('Convite copiado.', 'notice');
-    } catch {
-      if (!link.isConnected) return;
-      link.focus();
-      link.select();
-      say('Link selecionado. Copie para enviar o convite.', 'notice');
+if (hasDocument) {
+  stage.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    const { action } = button.dataset;
+    if (action === 'resume') {
+      void boot();
+    } else if (action === 'copy') {
+      const link = stage.querySelector('#invite-link');
+      try {
+        await navigator.clipboard.writeText(link.value);
+        if (link.isConnected) say('Convite copiado.', 'notice');
+      } catch {
+        if (!link.isConnected) return;
+        link.focus();
+        link.select();
+        say('Link selecionado. Copie para enviar o convite.', 'notice');
+      }
+    } else {
+      void run(action, { round: state?.round?.number }, button);
     }
-  } else {
-    void run(action, { round: state?.round?.number }, button);
-  }
-});
+  });
 
-stage.addEventListener('submit', (event) => {
-  event.preventDefault();
-  void run('submit', { word: event.target.elements.word.value, round: state.round.number }, event.submitter || event.target.querySelector('[type=submit]'));
-});
+  stage.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void run('submit', { word: event.target.elements.word.value, round: state.round.number }, event.submitter || event.target.querySelector('[type=submit]'));
+  });
 
-stage.addEventListener('change', (event) => {
-  if (!('target' in event.target.dataset) || state?.phase !== 'reveal') return;
-  const target = Number(event.target.dataset.target);
-  if (busy) {
-    event.target.checked = state.round.ownVotes[target];
-    return;
-  }
-  void run('vote', { target, refused: event.target.checked, round: state.round.number });
-});
+  stage.addEventListener('change', (event) => {
+    if (!('target' in event.target.dataset) || state?.phase !== 'reveal') return;
+    const target = Number(event.target.dataset.target);
+    if (busy) {
+      event.target.checked = state.round.ownVotes[target];
+      return;
+    }
+    void run('vote', { target, refused: event.target.checked, round: state.round.number });
+  });
 
-document.addEventListener('visibilitychange', () => {
-  clearTimeout(poll);
-  if (!document.hidden) void refresh();
-});
-window.addEventListener('hashchange', boot);
-setInterval(() => { if (!document.hidden) updateTimer(); }, 250);
-void boot();
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(poll);
+    if (!document.hidden) void refresh();
+  });
+  window.addEventListener('hashchange', boot);
+  setInterval(() => { if (!document.hidden) updateTimer(); }, 250);
+  void boot();
+}
