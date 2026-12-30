@@ -259,7 +259,7 @@ export async function checkVersionParity({
     );
   }
 
-  if (payload.sha !== expectedSha) {
+  if (payload.sha.toLowerCase() !== expectedSha.toLowerCase()) {
     throw new ParityError(
       'sha_mismatch',
       `SHA mismatch: expected ${expectedSha}, received ${payload.sha}.`,
